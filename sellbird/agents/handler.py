@@ -27,6 +27,7 @@ from sellbird.integrations.instantly import InstantlyClient
 from sellbird.integrations.mail_provider import (
     NATIVE_PROVIDERS, get_mail_provider, strip_quoted_reply,
 )
+from sellbird.integrations.suppression_writeback import SuppressionWriteback
 from sellbird.models.conversation import Conversation, Message
 from sellbird.send_window import recipient_zone
 from sellbird.state import COLLEAGUE_REPLIED, REVIEW_NEXT_REPLY_KEY, StateManager
@@ -645,6 +646,7 @@ class Handler:
         self.env = env
         self.instantly = InstantlyClient(env.instantly_api_key)
         self.provider = get_mail_provider(config, env)
+        self.suppression_writeback = SuppressionWriteback.from_env(env)
         # For extra inboxes' sign-ins (sellbird.mailboxes); None = the keychain.
         self.secrets = None
         self._inbox_providers: dict = {}   # extra inboxes' providers, kept across cycles
@@ -766,9 +768,17 @@ class Handler:
         """Suppress an address; a bad address or a database hiccup never stops
         the opt-out or bounce handling around it (the status already changed)."""
         try:
-            await self.state.add_suppression("address", email or "", reason, source)
+            added = await self.state.add_suppression("address", email or "", reason, source)
         except Exception as e:
             logger.warning(f"Handler: could not suppress {email!r}: {e}")
+            return
+        if added and self.suppression_writeback:
+            try:
+                await self.suppression_writeback.write(email or "", reason, source)
+            except Exception as e:
+                # Local suppression is authoritative; an internal CRM outage
+                # must not turn an opt-out into a retryable send.
+                logger.warning(f"Handler: suppression writeback failed for {email!r}: {e}")
 
     async def _stop_colleagues(self, prospect):
         """A reply from anyone at a company stops the cold sequence to
