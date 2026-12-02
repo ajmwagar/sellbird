@@ -1,0 +1,6 @@
+services:
+  sellbird:
+    command: ["dashboard", "--port", "5560"]
+    extra_hosts:
+      - "smtp.fpl.dev:100.80.85.86"
+      - "imap.fpl.dev:100.80.85.86"
